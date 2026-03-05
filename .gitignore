@@ -1,0 +1,51 @@
+# Build outputs
+/build/
+/out/
+/.vs/
+/cmake-build-*/
+
+# CMake generated files
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+Makefile
+CMakeFiles/
+CTestTestfile.cmake
+Testing/
+
+# CMake user-local presets
+CMakeUserPresets.json
+
+# Qt auto-generated files
+*_autogen/
+ui_*.h
+moc_*.cpp
+qrc_*.cpp
+
+# Qt/Qt Creator user-local files
+*.user
+*.user.*
+*.autosave
+*.qmlproject.user
+
+# OS/editor temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Windows/MSVC artifacts
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.dll
+*.exe
+*.manifest
+
