@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -262,8 +263,10 @@ void MainWindow::setupUi()
         vl->setContentsMargins(0, 0, 0, 0);
         vl->setSpacing(4);
 
+        m_importJsonBtn  = new QPushButton("导入曲线数据 (JSON)");
         m_exportJsonBtn  = new QPushButton("导出曲线数据 (JSON)");
-        m_exportImageBtn = new QPushButton("导出画板图像 (PNG/JPG)");
+        m_exportImageBtn = new QPushButton("导出画板图像 (PNG/JPG/SVG)");
+        vl->addWidget(m_importJsonBtn);
         vl->addWidget(m_exportJsonBtn);
         vl->addWidget(m_exportImageBtn);
 
@@ -410,6 +413,27 @@ void MainWindow::setupConnections()
     });
 
     // Export JSON
+    connect(m_importJsonBtn, &QPushButton::clicked, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, "导入控制点数据", QString(), "JSON (*.json)");
+        if (path.isEmpty()) return;
+
+        QMessageBox::StandardButton appendChoice = QMessageBox::question(
+            this,
+            "导入模式",
+            "是否追加到当前曲线？\n选择“否”将清空当前曲线后导入。",
+            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+            QMessageBox::Yes);
+        if (appendChoice == QMessageBox::Cancel) return;
+
+        QString err;
+        if (!m_canvas->importCurvesFromJson(path, appendChoice == QMessageBox::Yes, &err))
+            QMessageBox::critical(this, "导入失败", err);
+        else
+            QMessageBox::information(this, "导入成功", "曲线数据已导入。");
+    });
+
+    // Export JSON
     connect(m_exportJsonBtn, &QPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
             this, "导出控制点数据", "curves.json", "JSON (*.json)");
@@ -423,9 +447,8 @@ void MainWindow::setupConnections()
 
     // Export image
     connect(m_exportImageBtn, &QPushButton::clicked, this, [this]() {
-        // Ask user for resolution
         QDialog dlg(this);
-        dlg.setWindowTitle("导出图像分辨率");
+        dlg.setWindowTitle("导出图像设置");
         QFormLayout *fl = new QFormLayout(&dlg);
 
         QSpinBox *wSpin = new QSpinBox;
@@ -440,6 +463,23 @@ void MainWindow::setupConnections()
         hSpin->setSuffix(" px");
         fl->addRow("高度", hSpin);
 
+        QCheckBox *bgCheck = new QCheckBox("导出背景(网格/坐标轴)");
+        bgCheck->setChecked(true);
+        fl->addRow(bgCheck);
+
+        const QPointF center = m_canvas->viewCenterWorld();
+        QDoubleSpinBox *cxSpin = new QDoubleSpinBox;
+        cxSpin->setRange(-1e6, 1e6);
+        cxSpin->setDecimals(4);
+        cxSpin->setValue(center.x());
+        fl->addRow("中心坐标 X", cxSpin);
+
+        QDoubleSpinBox *cySpin = new QDoubleSpinBox;
+        cySpin->setRange(-1e6, 1e6);
+        cySpin->setDecimals(4);
+        cySpin->setValue(center.y());
+        fl->addRow("中心坐标 Y", cySpin);
+
         QDialogButtonBox *btns = new QDialogButtonBox(
             QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         fl->addRow(btns);
@@ -449,11 +489,20 @@ void MainWindow::setupConnections()
         if (dlg.exec() != QDialog::Accepted) return;
 
         const QString path = QFileDialog::getSaveFileName(
-            this, "导出画板图像", "canvas.png", "PNG (*.png);;JPEG (*.jpg *.jpeg)");
+            this, "导出画板图像", "canvas.png", "PNG (*.png);;JPEG (*.jpg *.jpeg);;SVG (*.svg)");
         if (path.isEmpty()) return;
 
         QString err;
-        if (!m_canvas->exportCanvasImage(path, wSpin->value(), hSpin->value(), &err))
+        const QString ext = QFileInfo(path).suffix().toLower();
+        const QPointF exportCenter(cxSpin->value(), cySpin->value());
+        bool ok = false;
+        if (ext == "svg") {
+            ok = m_canvas->exportCanvasSvg(path, wSpin->value(), hSpin->value(), bgCheck->isChecked(), exportCenter, &err);
+        } else {
+            ok = m_canvas->exportCanvasImage(path, wSpin->value(), hSpin->value(), bgCheck->isChecked(), exportCenter, &err);
+        }
+
+        if (!ok)
             QMessageBox::critical(this, "导出失败", err.isEmpty() ? "未知错误" : err);
         else
             QMessageBox::information(this, "导出成功",

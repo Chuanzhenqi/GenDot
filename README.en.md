@@ -2,7 +2,7 @@
 
 GenDot is a Qt Widgets based 2D curve editor for creating and exporting Bezier, B-Spline, and NURBS curve data.
 
-Chinese version: `README.md`
+[Chinese version](README.md): `README.md`
 
 ## Current Features
 
@@ -22,8 +22,39 @@ Chinese version: `README.md`
 - Batch convert selected curves to Bezier/B-Spline/NURBS.
 - Undo/Redo with `Ctrl+Z` and `Ctrl+Y`.
 - Export:
-  - Curve data to JSON.
-  - Canvas image to PNG/JPG with custom resolution.
+  - Curve data export to JSON (exports all curves when no selection).
+  - Curve data import from JSON (append or replace mode).
+  - Canvas image export to PNG/JPG/SVG with custom resolution.
+  - Optional background toggle (grid/axes) for PNG/JPG/SVG export.
+  - Custom export center in world coordinates.
+
+## TODO (Roadmap)
+
+- Batch export (multi-format + multi-resolution)
+- Export scope presets (current view / all bounds / selected only)
+- Import preview + transform mapping
+- View-fit commands and snapping system
+- Auto-save and crash recovery
+- Unit tests for curve math and I/O compatibility
+
+## Architecture Notes
+
+As features grow, avoid concentrating rendering, interactions, math, and I/O in a single file.
+
+Suggested modular layout:
+
+- `src/ui/`: windows, dialogs, menus, actions
+- `src/canvas/`: rendering and interaction controller
+- `src/domain/`: curve model and algorithms
+- `src/io/`: JSON/SVG/image import-export
+- `src/app/`: use-case orchestration and command history
+
+Incremental refactor path:
+
+1. Extract JSON import/export from `curvecanvas.*`
+2. Extract rendering to `CanvasRenderer`
+3. Move curve math to domain module for testing
+4. Centralize menu/action registration
 
 ## Quick Start
 
