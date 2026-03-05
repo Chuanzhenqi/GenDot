@@ -74,6 +74,7 @@ private:
     QComboBox *m_polygonPenCombo = nullptr;
 
     // --- Export ---
+    QPushButton *m_importJsonBtn = nullptr;
     QPushButton *m_exportJsonBtn = nullptr;
     QPushButton *m_exportImageBtn = nullptr;
 

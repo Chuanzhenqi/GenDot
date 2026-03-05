@@ -90,7 +90,18 @@ public:
     void setActivePointX(double x);
     void setActivePointY(double y);
 
-    bool exportCanvasImage(const QString &filePath, int widthPx, int heightPx, QString *error = nullptr) const;
+    bool exportCanvasImage(const QString &filePath,
+                           int widthPx,
+                           int heightPx,
+                           bool withBackground,
+                           const QPointF &centerWorld,
+                           QString *error = nullptr) const;
+    bool exportCanvasSvg(const QString &filePath,
+                         int widthPx,
+                         int heightPx,
+                         bool withBackground,
+                         const QPointF &centerWorld,
+                         QString *error = nullptr) const;
 
     void setCurveColorForSelected(const QColor &color);
     void setPolygonColorForSelected(const QColor &color);
@@ -101,6 +112,9 @@ public:
     void setShowPointsForSelected(bool show);
 
     bool exportCurvesToJson(const QString &filePath, const QVector<int> &indices, QString *error = nullptr) const;
+    bool importCurvesFromJson(const QString &filePath, bool append, QString *error = nullptr);
+
+    QPointF viewCenterWorld() const;
 
 signals:
 void curvesChanged(const QVector<CurveData> &curves, const QVector<int> &selectedIndices, int activeCurve);
@@ -141,6 +155,12 @@ private:
 
     void ensureWeightsAndKnots(CurveData &curve) const;
     QVector<int> normalizedSelection(const QVector<int> &indices) const;
+    void renderScene(QPainter &painter,
+                     int widthPx,
+                     int heightPx,
+                     const QPointF &axisOriginPx,
+                     double pixelsPerUnit,
+                     bool withBackground) const;
 
     EditorState m_state;
     EditMode m_mode = EditMode::Draw;

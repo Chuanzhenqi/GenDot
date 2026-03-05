@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSvgGenerator>
 #include <QUndoCommand>
 #include <QUndoStack>
 #include <QWheelEvent>
@@ -309,91 +310,27 @@ void CurveCanvas::setActivePointY(double y)
     commitState("Move Point", before);
 }
 
-bool CurveCanvas::exportCanvasImage(const QString &filePath, int widthPx, int heightPx, QString *error) const
+bool CurveCanvas::exportCanvasImage(const QString &filePath,
+                                    int widthPx,
+                                    int heightPx,
+                                    bool withBackground,
+                                    const QPointF &centerWorld,
+                                    QString *error) const
 {
     QImage image(widthPx, heightPx, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::white);
+    image.fill(withBackground ? Qt::white : Qt::transparent);
 
     const double scaleX = static_cast<double>(widthPx) / std::max(1, width());
     const double scaleY = static_cast<double>(heightPx) / std::max(1, height());
     const double scale = std::min(scaleX, scaleY);
-
-    // Compute a scaled axisOriginPx so world coordinates map correctly
-    const QPointF scaledOrigin = m_state.axisOriginPx * scale;
     const double scaledPPU = m_pixelsPerUnit * scale;
-
-    auto w2s = [&](const QPointF &world) -> QPointF {
-        return QPointF(scaledOrigin.x() + world.x() * scaledPPU,
-                       scaledOrigin.y() - world.y() * scaledPPU);
-    };
+    const QPointF imageCenter(widthPx * 0.5, heightPx * 0.5);
+    const QPointF scaledOrigin(imageCenter.x() - centerWorld.x() * scaledPPU,
+                               imageCenter.y() + centerWorld.y() * scaledPPU);
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing, true);
-
-    // Grid
-    painter.setPen(QPen(QColor(235, 235, 235), scale));
-    for (double x = scaledOrigin.x(); x <= widthPx; x += scaledPPU)
-        painter.drawLine(QPointF(x, 0), QPointF(x, heightPx));
-    for (double x = scaledOrigin.x(); x >= 0; x -= scaledPPU)
-        painter.drawLine(QPointF(x, 0), QPointF(x, heightPx));
-    for (double y = scaledOrigin.y(); y <= heightPx; y += scaledPPU)
-        painter.drawLine(QPointF(0, y), QPointF(widthPx, y));
-    for (double y = scaledOrigin.y(); y >= 0; y -= scaledPPU)
-        painter.drawLine(QPointF(0, y), QPointF(widthPx, y));
-
-    // Axes
-    painter.setPen(QPen(QColor(80, 80, 80), 1.5 * scale));
-    painter.drawLine(QPointF(0, scaledOrigin.y()), QPointF(widthPx, scaledOrigin.y()));
-    painter.drawLine(QPointF(scaledOrigin.x(), 0), QPointF(scaledOrigin.x(), heightPx));
-    painter.drawEllipse(scaledOrigin, 4 * scale, 4 * scale);
-
-    for (int i = 0; i < m_state.curves.size(); ++i) {
-        CurveData curve = m_state.curves[i];
-        ensureWeightsAndKnots(curve);
-        const bool isSel = m_state.selectedCurves.contains(i);
-
-        if (curve.style.showPolygon && curve.controlPoints.size() >= 2) {
-            QPainterPath poly;
-            poly.moveTo(w2s(curve.controlPoints[0]));
-            for (int p = 1; p < curve.controlPoints.size(); ++p)
-                poly.lineTo(w2s(curve.controlPoints[p]));
-            painter.setPen(QPen(curve.style.polygonColor,
-                                (isSel ? 2.2 : 1.3) * scale,
-                                curve.style.polygonPenStyle));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(poly);
-        }
-
-        const QVector<QPointF> sampled = sampleCurve(curve);
-        if (sampled.size() >= 2) {
-            QPainterPath path;
-            path.moveTo(w2s(sampled[0]));
-            for (int s = 1; s < sampled.size(); ++s)
-                path.lineTo(w2s(sampled[s]));
-            painter.setPen(QPen(curve.style.curveColor,
-                                (isSel ? 2.8 : 2.0) * scale,
-                                curve.style.curvePenStyle));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(path);
-        }
-
-        if (curve.style.showPoints) {
-        for (int p = 0; p < curve.controlPoints.size(); ++p) {
-            const QPointF ptS = w2s(curve.controlPoints[p]);
-            const bool isAct = (i == m_state.activeCurve && p == m_state.activePoint);
-            const qreal r = (isAct ? 6.5 : 5.0) * scale;
-            painter.setPen(QPen(isAct ? Qt::yellow : Qt::black,
-                                (isAct ? 2.0 : 1.0) * scale));
-            painter.setBrush(curve.style.pointColor);
-            painter.drawEllipse(ptS, r, r);
-            if (curve.type == CurveType::NURBS && p < curve.weights.size()) {
-                painter.setPen(QPen(QColor(60, 60, 60), scale));
-                painter.drawText(ptS + QPointF(6 * scale, -6 * scale),
-                                 QString::number(curve.weights[p], 'f', 2));
-            }
-        }
-        } // showPoints
-    }
+    renderScene(painter, widthPx, heightPx, scaledOrigin, scaledPPU, withBackground);
     painter.end();
 
     if (!image.save(filePath)) {
@@ -402,6 +339,41 @@ bool CurveCanvas::exportCanvasImage(const QString &filePath, int widthPx, int he
         }
         return false;
     }
+    return true;
+}
+
+bool CurveCanvas::exportCanvasSvg(const QString &filePath,
+                                  int widthPx,
+                                  int heightPx,
+                                  bool withBackground,
+                                  const QPointF &centerWorld,
+                                  QString *error) const
+{
+    QSvgGenerator generator;
+    generator.setFileName(filePath);
+    generator.setSize(QSize(widthPx, heightPx));
+    generator.setViewBox(QRect(0, 0, widthPx, heightPx));
+    generator.setTitle("GenDot Curve Export");
+
+    QPainter painter;
+    if (!painter.begin(&generator)) {
+        if (error) {
+            *error = QString("Failed to write svg file: %1").arg(filePath);
+        }
+        return false;
+    }
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const double scaleX = static_cast<double>(widthPx) / std::max(1, width());
+    const double scaleY = static_cast<double>(heightPx) / std::max(1, height());
+    const double scale = std::min(scaleX, scaleY);
+    const double scaledPPU = m_pixelsPerUnit * scale;
+    const QPointF imageCenter(widthPx * 0.5, heightPx * 0.5);
+    const QPointF scaledOrigin(imageCenter.x() - centerWorld.x() * scaledPPU,
+                               imageCenter.y() + centerWorld.y() * scaledPPU);
+
+    renderScene(painter, widthPx, heightPx, scaledOrigin, scaledPPU, withBackground);
+    painter.end();
     return true;
 }
 
@@ -510,6 +482,11 @@ bool CurveCanvas::exportCurvesToJson(const QString &filePath, const QVector<int>
     QJsonArray curvesJson;
     QVector<int> selected = indices.isEmpty() ? normalizedSelection(m_state.selectedCurves)
                                               : normalizedSelection(indices);
+    if (selected.isEmpty()) {
+        for (int i = 0; i < m_state.curves.size(); ++i) {
+            selected.push_back(i);
+        }
+    }
     for (int idx : selected) {
         if (!validCurveIndex(idx)) {
             continue;
@@ -568,84 +545,127 @@ bool CurveCanvas::exportCurvesToJson(const QString &filePath, const QVector<int>
     return true;
 }
 
+bool CurveCanvas::importCurvesFromJson(const QString &filePath, bool append, QString *error)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return false;
+    }
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error) {
+            *error = pe.errorString().isEmpty() ? "Invalid JSON document" : pe.errorString();
+        }
+        return false;
+    }
+
+    const QJsonObject root = doc.object();
+    const QJsonArray curvesJson = root.value("curves").toArray();
+    if (curvesJson.isEmpty()) {
+        if (error) {
+            *error = "No curves found in JSON";
+        }
+        return false;
+    }
+
+    const EditorState before = m_state;
+    if (!append) {
+        m_state.curves.clear();
+        m_state.selectedCurves.clear();
+        m_state.activeCurve = -1;
+        m_state.activePoint = -1;
+    }
+
+    QVector<int> importedIndices;
+    for (const QJsonValue &v : curvesJson) {
+        if (!v.isObject()) {
+            continue;
+        }
+        const QJsonObject obj = v.toObject();
+        CurveData c;
+        c.id = obj.value("id").toString();
+        c.name = obj.value("name").toString();
+        if (c.id.isEmpty()) {
+            c.id = QString("curve-%1").arg(s_curveCounter++, 3, 10, QChar('0'));
+        }
+        if (c.name.isEmpty()) {
+            c.name = QString("Curve %1").arg(s_curveCounter - 1);
+        }
+
+        const QString type = obj.value("type").toString();
+        if (type.compare("Bezier", Qt::CaseInsensitive) == 0) c.type = CurveType::Bezier;
+        else if (type.contains("B-Spline", Qt::CaseInsensitive) || type.contains("BSpline", Qt::CaseInsensitive)) c.type = CurveType::BSpline;
+        else c.type = CurveType::NURBS;
+
+        c.degree = std::max(1, obj.value("degree").toInt(3));
+
+        const QString style = obj.value("bsplineStyle").toString();
+        if (style.compare("Uniform", Qt::CaseInsensitive) == 0) c.bSplineStyle = BSplineStyle::Uniform;
+        else if (style.compare("BezierCompatible", Qt::CaseInsensitive) == 0) c.bSplineStyle = BSplineStyle::BezierCompatible;
+        else if (style.compare("NonUniform", Qt::CaseInsensitive) == 0) c.bSplineStyle = BSplineStyle::NonUniform;
+        else c.bSplineStyle = BSplineStyle::OpenUniform;
+
+        const QJsonArray points = obj.value("controlPoints").toArray();
+        for (const QJsonValue &pv : points) {
+            const QJsonArray pair = pv.toArray();
+            if (pair.size() >= 2) {
+                c.controlPoints.push_back(QPointF(pair[0].toDouble(), pair[1].toDouble()));
+            }
+        }
+
+        const QJsonArray ws = obj.value("weights").toArray();
+        for (const QJsonValue &wv : ws) {
+            c.weights.push_back(std::max(0.001, wv.toDouble(1.0)));
+        }
+
+        const QJsonObject styleObj = obj.value("style").toObject();
+        if (!styleObj.isEmpty()) {
+            const QColor curveColor(styleObj.value("curveColor").toString());
+            const QColor polygonColor(styleObj.value("polygonColor").toString());
+            const QColor pointColor(styleObj.value("pointColor").toString());
+            if (curveColor.isValid()) c.style.curveColor = curveColor;
+            if (polygonColor.isValid()) c.style.polygonColor = polygonColor;
+            if (pointColor.isValid()) c.style.pointColor = pointColor;
+            c.style.curvePenStyle = static_cast<Qt::PenStyle>(styleObj.value("curvePenStyle").toInt(static_cast<int>(Qt::SolidLine)));
+            c.style.polygonPenStyle = static_cast<Qt::PenStyle>(styleObj.value("polygonPenStyle").toInt(static_cast<int>(Qt::DashLine)));
+            c.style.showPolygon = styleObj.value("showPolygon").toBool(true);
+            c.style.showPoints = styleObj.value("showPoints").toBool(true);
+        }
+
+        ensureWeightsAndKnots(c);
+        if (c.controlPoints.size() < 2) {
+            continue;
+        }
+
+        m_state.curves.push_back(c);
+        importedIndices.push_back(m_state.curves.size() - 1);
+    }
+
+    if (importedIndices.isEmpty()) {
+        if (error) {
+            *error = "No valid curve data found";
+        }
+        return false;
+    }
+
+    m_state.selectedCurves = importedIndices;
+    m_state.activeCurve = importedIndices.last();
+    m_state.activePoint = -1;
+    commitState("Import Curves", before);
+    return true;
+}
+
 void CurveCanvas::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.fillRect(rect(), Qt::white);
-
-    const int w = width();
-    const int h = height();
-
-    painter.setPen(QPen(QColor(235, 235, 235), 1));
-    for (double x = m_state.axisOriginPx.x(); x <= w; x += m_pixelsPerUnit) {
-        painter.drawLine(QPointF(x, 0), QPointF(x, h));
-    }
-    for (double x = m_state.axisOriginPx.x(); x >= 0; x -= m_pixelsPerUnit) {
-        painter.drawLine(QPointF(x, 0), QPointF(x, h));
-    }
-    for (double y = m_state.axisOriginPx.y(); y <= h; y += m_pixelsPerUnit) {
-        painter.drawLine(QPointF(0, y), QPointF(w, y));
-    }
-    for (double y = m_state.axisOriginPx.y(); y >= 0; y -= m_pixelsPerUnit) {
-        painter.drawLine(QPointF(0, y), QPointF(w, y));
-    }
-
-    painter.setPen(QPen(QColor(80, 80, 80), 1.5));
-    painter.drawLine(QPointF(0, m_state.axisOriginPx.y()), QPointF(w, m_state.axisOriginPx.y()));
-    painter.drawLine(QPointF(m_state.axisOriginPx.x(), 0), QPointF(m_state.axisOriginPx.x(), h));
-    painter.drawEllipse(m_state.axisOriginPx, 4, 4);
-
-    for (int i = 0; i < m_state.curves.size(); ++i) {
-        CurveData curve = m_state.curves[i];
-        ensureWeightsAndKnots(curve);
-
-        const bool isSelectedCurve = m_state.selectedCurves.contains(i);
-
-        if (curve.style.showPolygon && curve.controlPoints.size() >= 2) {
-            QPainterPath poly;
-            poly.moveTo(worldToScreen(curve.controlPoints[0]));
-            for (int p = 1; p < curve.controlPoints.size(); ++p) {
-                poly.lineTo(worldToScreen(curve.controlPoints[p]));
-            }
-            QPen pen(curve.style.polygonColor, isSelectedCurve ? 2.2 : 1.3, curve.style.polygonPenStyle);
-            painter.setPen(pen);
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(poly);
-        }
-
-        const QVector<QPointF> sampled = sampleCurve(curve);
-        if (sampled.size() >= 2) {
-            QPainterPath path;
-            path.moveTo(worldToScreen(sampled[0]));
-            for (int s = 1; s < sampled.size(); ++s) {
-                path.lineTo(worldToScreen(sampled[s]));
-            }
-            QPen pen(curve.style.curveColor, isSelectedCurve ? 2.8 : 2.0, curve.style.curvePenStyle);
-            painter.setPen(pen);
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(path);
-        }
-
-        if (curve.style.showPoints) {
-        for (int p = 0; p < curve.controlPoints.size(); ++p) {
-            const QPointF ptScreen = worldToScreen(curve.controlPoints[p]);
-            const bool isActivePoint = (i == m_state.activeCurve && p == m_state.activePoint);
-            const qreal radius = isActivePoint ? 6.5 : 5.0;
-
-            painter.setPen(QPen(isActivePoint ? Qt::yellow : Qt::black, isActivePoint ? 2.0 : 1.0));
-            painter.setBrush(curve.style.pointColor);
-            painter.drawEllipse(ptScreen, radius, radius);
-
-            if (curve.type == CurveType::NURBS && p < curve.weights.size()) {
-                painter.setPen(QPen(QColor(60, 60, 60), 1));
-                painter.drawText(ptScreen + QPointF(6, -6), QString::number(curve.weights[p], 'f', 2));
-            }
-        }
-        } // showPoints
-    }
+    renderScene(painter, width(), height(), m_state.axisOriginPx, m_pixelsPerUnit, true);
 
     // Draw rubber-band selection rectangle in Select mode
     if (m_mode == EditMode::Select && m_isRubberBand && !m_rubberBandRect.isNull()) {
@@ -653,7 +673,13 @@ void CurveCanvas::paintEvent(QPaintEvent *event)
         painter.setBrush(QColor(60, 120, 220, 40));
         painter.drawRect(m_rubberBandRect);
     }
+
 }
+QPointF CurveCanvas::viewCenterWorld() const
+{
+    return screenToWorld(QPointF(width() * 0.5, height() * 0.5));
+}
+
 
 void CurveCanvas::mousePressEvent(QMouseEvent *event)
 {
@@ -1365,4 +1391,88 @@ QVector<int> CurveCanvas::normalizedSelection(const QVector<int> &indices) const
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+void CurveCanvas::renderScene(QPainter &painter,
+                              int widthPx,
+                              int heightPx,
+                              const QPointF &axisOriginPx,
+                              double pixelsPerUnit,
+                              bool withBackground) const
+{
+    auto w2s = [&](const QPointF &world) -> QPointF {
+        return QPointF(axisOriginPx.x() + world.x() * pixelsPerUnit,
+                       axisOriginPx.y() - world.y() * pixelsPerUnit);
+    };
+
+    if (withBackground) {
+        painter.fillRect(QRectF(0, 0, widthPx, heightPx), Qt::white);
+        painter.setPen(QPen(QColor(235, 235, 235), std::max(0.5, pixelsPerUnit / 40.0)));
+        for (double x = axisOriginPx.x(); x <= widthPx; x += pixelsPerUnit)
+            painter.drawLine(QPointF(x, 0), QPointF(x, heightPx));
+        for (double x = axisOriginPx.x(); x >= 0; x -= pixelsPerUnit)
+            painter.drawLine(QPointF(x, 0), QPointF(x, heightPx));
+        for (double y = axisOriginPx.y(); y <= heightPx; y += pixelsPerUnit)
+            painter.drawLine(QPointF(0, y), QPointF(widthPx, y));
+        for (double y = axisOriginPx.y(); y >= 0; y -= pixelsPerUnit)
+            painter.drawLine(QPointF(0, y), QPointF(widthPx, y));
+
+        painter.setPen(QPen(QColor(80, 80, 80), 1.5 * std::max(0.5, pixelsPerUnit / 40.0)));
+        painter.drawLine(QPointF(0, axisOriginPx.y()), QPointF(widthPx, axisOriginPx.y()));
+        painter.drawLine(QPointF(axisOriginPx.x(), 0), QPointF(axisOriginPx.x(), heightPx));
+        painter.drawEllipse(axisOriginPx,
+                            4 * std::max(0.5, pixelsPerUnit / 40.0),
+                            4 * std::max(0.5, pixelsPerUnit / 40.0));
+    }
+
+    const double scaleFactor = std::max(0.5, pixelsPerUnit / 40.0);
+    for (int i = 0; i < m_state.curves.size(); ++i) {
+        CurveData curve = m_state.curves[i];
+        ensureWeightsAndKnots(curve);
+        const bool isSelectedCurve = m_state.selectedCurves.contains(i);
+
+        if (curve.style.showPolygon && curve.controlPoints.size() >= 2) {
+            QPainterPath poly;
+            poly.moveTo(w2s(curve.controlPoints[0]));
+            for (int p = 1; p < curve.controlPoints.size(); ++p)
+                poly.lineTo(w2s(curve.controlPoints[p]));
+            painter.setPen(QPen(curve.style.polygonColor,
+                                (isSelectedCurve ? 2.2 : 1.3) * scaleFactor,
+                                curve.style.polygonPenStyle));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(poly);
+        }
+
+        const QVector<QPointF> sampled = sampleCurve(curve);
+        if (sampled.size() >= 2) {
+            QPainterPath path;
+            path.moveTo(w2s(sampled[0]));
+            for (int s = 1; s < sampled.size(); ++s)
+                path.lineTo(w2s(sampled[s]));
+            painter.setPen(QPen(curve.style.curveColor,
+                                (isSelectedCurve ? 2.8 : 2.0) * scaleFactor,
+                                curve.style.curvePenStyle));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(path);
+        }
+
+        if (curve.style.showPoints) {
+            for (int p = 0; p < curve.controlPoints.size(); ++p) {
+                const QPointF ptScreen = w2s(curve.controlPoints[p]);
+                const bool isActivePoint = (i == m_state.activeCurve && p == m_state.activePoint);
+                const qreal radius = (isActivePoint ? 6.5 : 5.0) * scaleFactor;
+
+                painter.setPen(QPen(isActivePoint ? Qt::yellow : Qt::black,
+                                    (isActivePoint ? 2.0 : 1.0) * scaleFactor));
+                painter.setBrush(curve.style.pointColor);
+                painter.drawEllipse(ptScreen, radius, radius);
+
+                if (curve.type == CurveType::NURBS && p < curve.weights.size()) {
+                    painter.setPen(QPen(QColor(60, 60, 60), std::max(0.8, scaleFactor)));
+                    painter.drawText(ptScreen + QPointF(6 * scaleFactor, -6 * scaleFactor),
+                                     QString::number(curve.weights[p], 'f', 2));
+                }
+            }
+        }
+    }
 }
